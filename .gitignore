@@ -4,3 +4,7 @@
 *.xcworkspace/xcuserdata/
 .DS_Store
 DerivedData/
+
+# Global gitignores often exclude docs/; keep dump and DEVELOPER.md in this repo.
+!docs/
+!docs/**
