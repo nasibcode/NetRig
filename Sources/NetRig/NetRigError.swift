@@ -38,6 +38,16 @@ public enum NetRigError: Error, Sendable, Equatable, LocalizedError {
         return false
     }
 
+    /// Failures that must not be retried as if they were a flaky transport error.
+    public var blocksAutomaticRetry: Bool {
+        switch self {
+        case .cancelled, .refreshReturnedNil, .refreshFailed, .stillUnauthorized, .pinning:
+            true
+        default:
+            false
+        }
+    }
+
     public static func from(_ error: Error) -> NetRigError {
         if let error = error as? NetRigError { return error }
         if error is CancellationError { return .cancelled }
@@ -75,7 +85,7 @@ public struct PreparedRequest: Sendable {
     public var method: HTTPMethod
     public var path: String
     public var attempt: Int
-    public var retryPolicy: RetryPolicy
+    public var retryPolicy: RetryPolicy?
     public var excludeInterceptorIDs: Set<InterceptorID>
     public var interceptorWhitelist: InterceptorScope
 
@@ -85,7 +95,7 @@ public struct PreparedRequest: Sendable {
         method: HTTPMethod,
         path: String,
         attempt: Int = 1,
-        retryPolicy: RetryPolicy = .default,
+        retryPolicy: RetryPolicy? = nil,
         excludeInterceptorIDs: Set<InterceptorID> = [],
         interceptorWhitelist: InterceptorScope = .all
     ) {

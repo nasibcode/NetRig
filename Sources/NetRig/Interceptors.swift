@@ -64,6 +64,8 @@ public struct HeaderInterceptor: Interceptor {
     }
 }
 
+/// `refresh()` must store the new token so later `accessToken()` calls return it.
+/// The interceptor only puts the returned string on the immediate retry.
 public protocol AuthTokenProviding: Sendable {
     func accessToken() async -> String?
     func refresh() async throws -> String?
@@ -75,13 +77,37 @@ public actor AuthRefreshGate {
     public init() {}
 
     public func refresh(_ provider: any AuthTokenProviding) async throws -> String? {
+        let task: Task<String?, Error>
         if let inFlight {
-            return try await inFlight.value
+            task = inFlight
+        } else {
+            task = Task.detached {
+                try await provider.refresh()
+            }
+            inFlight = task
+            Task.detached {
+                _ = await task.result
+                await self.clear(task)
+            }
         }
-        let task = Task { try await provider.refresh() }
-        inFlight = task
-        defer { inFlight = nil }
-        return try await task.value
+        let value = try await Self.join(task)
+        try Task.checkCancellation()
+        return value
+    }
+
+    /// Wait without tying the caller’s cancellation to the coalesced refresh task.
+    nonisolated private static func join(_ task: Task<String?, Error>) async throws -> String? {
+        try await withUnsafeThrowingContinuation { continuation in
+            Task.detached {
+                continuation.resume(with: await task.result)
+            }
+        }
+    }
+
+    private func clear(_ task: Task<String?, Error>) {
+        if inFlight == task {
+            inFlight = nil
+        }
     }
 }
 
@@ -159,7 +185,7 @@ public struct RetryInterceptor: Interceptor {
     }
 
     public func intercept(_ request: PreparedRequest, next: Next) async throws -> NetworkResponse {
-        let policy = request.retryPolicy.maxAttempts > 0 ? request.retryPolicy : policy
+        let policy = request.retryPolicy ?? policy
         var current = request
         var lastError: Error = NetRigError.retryExhausted(underlying: "unknown")
 
@@ -183,7 +209,7 @@ public struct RetryInterceptor: Interceptor {
             } catch {
                 lastError = error
                 let netRig = NetRigError.from(error)
-                if netRig.isCancellation { throw netRig }
+                if netRig.isCancellation || netRig.blocksAutomaticRetry { throw netRig }
                 switch decide(status: nil, error: netRig, request: current, policy: policy, attempt: attempt, retryAfter: nil) {
                 case .retry(let delay):
                     try await sleeper(delay)
@@ -209,6 +235,7 @@ public struct RetryInterceptor: Interceptor {
         if attempt >= policy.maxAttempts { return .doNotRetry }
         if !request.method.isIdempotent && !policy.retryNonIdempotent { return .doNotRetry }
         if let error, error.isCancellation { return .cancel }
+        if let error, error.blocksAutomaticRetry { return .doNotRetry }
         let retryable: Bool
         if let status {
             retryable = policy.retryableStatusCodes.contains(status)

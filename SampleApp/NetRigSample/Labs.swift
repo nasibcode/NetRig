@@ -156,7 +156,7 @@ struct RetryLab: View {
     var body: some View {
         GuideChrome(
             why: "Flaky 503s should not bubble up if RetryInterceptor is on the chain. This lab does not use the session Mock toggle; it injects a two-response Transport.",
-            expect: "Decoded user name Recovered. Traffic should show a retried event then succeeded. refresh is not involved."
+            expect: "Decoded user name Recovered. Traffic shows failed (503) then succeeded; attempt 2. `.retried` is not emitted. refresh is not involved."
         ) {
             Section {
                 Button("GET user: 503 then 200") {
@@ -237,7 +237,7 @@ struct PinningLab: View {
     var body: some View {
         GuideChrome(
             why: "SPKI pinning checks the server public key. This sample uses a dummy pin so live TLS to JSONPlaceholder fails closed. Mock skips TLS.",
-            expect: "Live + Enforced: pinning / trust failure. Live + Disabled: a real user JSON. This button does not leave the Try it Mock toggle stuck off."
+            expect: "Live + Enforced: Failed with Pinning failed (not Request cancelled). Live + Disabled: a real user JSON. This button does not leave the Try it Mock toggle stuck off."
         ) {
             Section {
                 Button("Live GET user, pinning enforced") {

@@ -15,8 +15,14 @@ public struct SPKIPin: Sendable, Hashable {
         self.sha256Base64 = sha256Base64
     }
 
-    public init(publicKeyData: Data) {
-        sha256Base64 = Data(SHA256.hash(data: publicKeyData)).base64EncodedString()
+    /// `spkiDER` must be the SubjectPublicKeyInfo DER (RFC 7469 `pin-sha256`), not raw `SecKey` bytes.
+    public init(spkiDER: Data) {
+        sha256Base64 = Data(SHA256.hash(data: spkiDER)).base64EncodedString()
+    }
+
+    public init?(certificate: SecCertificate) {
+        guard let value = CertificateSPKI.sha256Base64(from: certificate) else { return nil }
+        sha256Base64 = value
     }
 }
 
@@ -51,6 +57,28 @@ public enum ChallengeResult: Sendable {
     case performDefault
     case cancel
     case pinningMismatch(host: String)
+}
+
+enum AuthChallengeCompletion {
+    static func apply(
+        _ result: ChallengeResult,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) -> String? {
+        switch result {
+        case .useCredential(let credential):
+            completionHandler(.useCredential, credential)
+            return nil
+        case .performDefault:
+            completionHandler(.performDefaultHandling, nil)
+            return nil
+        case .cancel:
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return nil
+        case .pinningMismatch(let host):
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return host
+        }
+    }
 }
 
 public protocol TrustEvaluating: Sendable {
@@ -98,22 +126,96 @@ public struct SPKITrustEvaluator: TrustEvaluating {
 
     public func spkiHashes(from trust: SecTrust) -> [String] {
         guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] else { return [] }
-        return chain.compactMap { certificate in
-            guard let key = SecCertificateCopyKey(certificate),
-                  let data = SecKeyCopyExternalRepresentation(key, nil) as Data? else {
-                return nil
-            }
-            return Data(SHA256.hash(data: data)).base64EncodedString()
-        }
+        return chain.compactMap { CertificateSPKI.sha256Base64(from: $0) }
     }
 }
 
-public final class TrustSessionDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
-    private let evaluator: any TrustEvaluating
-    public private(set) var lastMismatchHost: String?
+enum CertificateSPKI {
+    static func sha256Base64(from certificate: SecCertificate) -> String? {
+        guard let der = SecCertificateCopyData(certificate) as Data?,
+              let spki = extractSPKI(fromCertificateDER: der) else { return nil }
+        return Data(SHA256.hash(data: spki)).base64EncodedString()
+    }
+
+    static func extractSPKI(fromCertificateDER data: Data) -> Data? {
+        guard let certificate = DER.next(data), certificate.tag == 0x30 else { return nil }
+        guard let tbs = DER.next(certificate.content), tbs.tag == 0x30 else { return nil }
+        var body = tbs.content
+
+        if DER.peekTag(body) == 0xA0 {
+            guard let version = DER.next(body) else { return nil }
+            body = version.rest
+        }
+        guard let serial = DER.next(body) else { return nil }
+        body = serial.rest
+        guard let signature = DER.next(body), signature.tag == 0x30 else { return nil }
+        body = signature.rest
+        guard let issuer = DER.next(body), issuer.tag == 0x30 else { return nil }
+        body = issuer.rest
+        guard let validity = DER.next(body), validity.tag == 0x30 else { return nil }
+        body = validity.rest
+        guard let subject = DER.next(body), subject.tag == 0x30 else { return nil }
+        body = subject.rest
+        guard let spki = DER.next(body), spki.tag == 0x30 else { return nil }
+        return spki.full
+    }
+}
+
+private enum DER {
+    struct Element {
+        var tag: UInt8
+        var content: Data
+        var full: Data
+        var rest: Data
+    }
+
+    static func peekTag(_ data: Data) -> UInt8? {
+        data.first
+    }
+
+    static func next(_ data: Data) -> Element? {
+        guard data.count >= 2 else { return nil }
+        var offset = 0
+        let tag = data[offset]
+        offset += 1
+        let lengthByte = data[offset]
+        offset += 1
+        let length: Int
+        if lengthByte & 0x80 == 0 {
+            length = Int(lengthByte)
+        } else {
+            let count = Int(lengthByte & 0x7F)
+            guard count > 0, count <= 8, offset + count <= data.count else { return nil }
+            var value = 0
+            for _ in 0..<count {
+                value = (value << 8) | Int(data[offset])
+                offset += 1
+            }
+            length = value
+        }
+        guard offset + length <= data.count else { return nil }
+        let full = data.subdata(in: 0..<(offset + length))
+        let content = data.subdata(in: offset..<(offset + length))
+        let rest = data.subdata(in: (offset + length)..<data.count)
+        return Element(tag: tag, content: content, full: full, rest: rest)
+    }
+}
+
+public final class TrustSessionDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate, @unchecked Sendable {
+    public let evaluator: any TrustEvaluating
+    private let lock = NSLock()
+    private var mismatchHost: String?
 
     public init(evaluator: any TrustEvaluating) {
         self.evaluator = evaluator
+    }
+
+    public func consumeMismatchHost() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        let host = mismatchHost
+        mismatchHost = nil
+        return host
     }
 
     public func urlSession(
@@ -121,17 +223,53 @@ public final class TrustSessionDelegate: NSObject, URLSessionDelegate, @unchecke
         didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        let result = evaluator.evaluate(challenge)
-        switch result {
-        case .useCredential(let credential):
-            completionHandler(.useCredential, credential)
-        case .performDefault:
-            completionHandler(.performDefaultHandling, nil)
-        case .cancel:
-            completionHandler(.cancelAuthenticationChallenge, nil)
-        case .pinningMismatch(let host):
-            lastMismatchHost = host
-            completionHandler(.cancelAuthenticationChallenge, nil)
+        record(AuthChallengeCompletion.apply(evaluator.evaluate(challenge), completionHandler: completionHandler))
+    }
+
+    public func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        record(AuthChallengeCompletion.apply(evaluator.evaluate(challenge), completionHandler: completionHandler))
+    }
+
+    private func record(_ host: String?) {
+        guard let host else { return }
+        lock.lock()
+        mismatchHost = host
+        lock.unlock()
+    }
+}
+
+final class PinningCallDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let evaluator: any TrustEvaluating
+    private let lock = NSLock()
+    private var mismatchHost: String?
+
+    init(evaluator: any TrustEvaluating) {
+        self.evaluator = evaluator
+    }
+
+    func consumeMismatchHost() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        let host = mismatchHost
+        mismatchHost = nil
+        return host
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        if let host = AuthChallengeCompletion.apply(evaluator.evaluate(challenge), completionHandler: completionHandler) {
+            lock.lock()
+            mismatchHost = host
+            lock.unlock()
         }
     }
 }

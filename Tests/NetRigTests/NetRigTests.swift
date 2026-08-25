@@ -140,27 +140,29 @@ private func catalogDirectory() -> URL {
 
 @Test func retryDecisionSkipsNonIdempotent() {
     let interceptor = RetryInterceptor(sleeper: { _ in })
+    let policy = RetryPolicy(maxAttempts: 3, retryNonIdempotent: false)
     let request = PreparedRequest(
         urlRequest: URLRequest(url: URL(string: "https://example.com/posts")!),
         endpointID: "posts.create.post",
         method: .post,
         path: "/posts",
-        retryPolicy: RetryPolicy(maxAttempts: 3, retryNonIdempotent: false)
+        retryPolicy: policy
     )
-    let decision = interceptor.decide(status: 503, error: nil, request: request, policy: request.retryPolicy, attempt: 1, retryAfter: nil)
+    let decision = interceptor.decide(status: 503, error: nil, request: request, policy: policy, attempt: 1, retryAfter: nil)
     #expect(decision == .doNotRetry)
 }
 
 @Test func retryDecisionRetriesGET() {
     let interceptor = RetryInterceptor(sleeper: { _ in })
+    let policy = RetryPolicy(maxAttempts: 3, baseDelay: .milliseconds(1), jitter: 0)
     let request = PreparedRequest(
         urlRequest: URLRequest(url: URL(string: "https://example.com/x")!),
         endpointID: "orders.retry.get",
         method: .get,
         path: "/x",
-        retryPolicy: RetryPolicy(maxAttempts: 3, baseDelay: .milliseconds(1), jitter: 0)
+        retryPolicy: policy
     )
-    let decision = interceptor.decide(status: 503, error: nil, request: request, policy: request.retryPolicy, attempt: 1, retryAfter: .seconds(2))
+    let decision = interceptor.decide(status: 503, error: nil, request: request, policy: policy, attempt: 1, retryAfter: .seconds(2))
     #expect(decision == .retry(after: .seconds(2)))
 }
 
@@ -174,6 +176,19 @@ private func catalogDirectory() -> URL {
     )
     let decision = interceptor.decide(status: nil, error: .cancelled, request: request, policy: .default, attempt: 1, retryAfter: nil)
     #expect(decision == .cancel)
+}
+
+@Test func retryDecisionDoesNotRetryAuthOrPinning() {
+    let interceptor = RetryInterceptor(sleeper: { _ in })
+    let request = PreparedRequest(
+        urlRequest: URLRequest(url: URL(string: "https://example.com/x")!),
+        endpointID: "auth.refresh.get",
+        method: .get,
+        path: "/x"
+    )
+    #expect(interceptor.decide(status: nil, error: .stillUnauthorized(body: Data()), request: request, policy: .default, attempt: 1, retryAfter: nil) == .doNotRetry)
+    #expect(interceptor.decide(status: nil, error: .refreshReturnedNil, request: request, policy: .default, attempt: 1, retryAfter: nil) == .doNotRetry)
+    #expect(interceptor.decide(status: nil, error: .pinning("host"), request: request, policy: .default, attempt: 1, retryAfter: nil) == .doNotRetry)
 }
 
 @Test func whitelistSkipsInterceptor() async throws {
@@ -347,6 +362,33 @@ private func catalogDirectory() -> URL {
     async let a = gate.refresh(provider)
     async let b = gate.refresh(provider)
     _ = try await (a, b)
+    #expect(await counter.get() == 1)
+}
+
+@Test func authRefreshCancelDoesNotStartSecondRefresh() async throws {
+    actor Counter {
+        var value = 0
+        func increment() { value += 1 }
+        func get() -> Int { value }
+    }
+    struct Provider: AuthTokenProviding {
+        let counter: Counter
+        func accessToken() async -> String? { "old" }
+        func refresh() async throws -> String? {
+            await counter.increment()
+            try await Task.sleep(for: .milliseconds(80))
+            return "new"
+        }
+    }
+    let counter = Counter()
+    let gate = AuthRefreshGate()
+    let provider = Provider(counter: counter)
+    let first = Task { try await gate.refresh(provider) }
+    try await Task.sleep(for: .milliseconds(30))
+    first.cancel()
+    let token = try await gate.refresh(provider)
+    _ = try? await first.value
+    #expect(token == "new")
     #expect(await counter.get() == 1)
 }
 
@@ -585,4 +627,145 @@ private final class ChallengeStub: NSObject, URLAuthenticationChallengeSender {
     func cancel(_ challenge: URLAuthenticationChallenge) {}
     func performDefaultHandling(for challenge: URLAuthenticationChallenge) {}
     func rejectProtectionSpaceAndContinue(with challenge: URLAuthenticationChallenge) {}
+}
+
+@Test func retryRecoversAfter503UsingInterceptorPolicy() async throws {
+    struct RetryUser: Endpoint {
+        typealias RequestBody = EmptyBody
+        typealias Response = Profile
+        var id: EndpointID { "jsonplaceholder.user.get" }
+        var method: HTTPMethod { .get }
+        var path: String { "/users/1" }
+    }
+    let client = NetRigClient(
+        configuration: NetRigConfiguration(
+            baseURL: URL(string: "https://example.com")!,
+            interceptors: [RetryInterceptor(policy: RetryPolicy(maxAttempts: 3, baseDelay: .milliseconds(1), jitter: 0), sleeper: { _ in })],
+            transport: ScriptedTransport(responses: [
+                jsonResponse(status: 503, json: #"{"error":"unavailable"}"#),
+                jsonResponse(status: 200, json: #"{"id":1,"name":"Recovered","email":"ok@example.com"}"#),
+            ])
+        )
+    )
+    let user = try await client.send(RetryUser())
+    #expect(user.name == "Recovered")
+}
+
+@Test func interceptorMaxAttemptsUsedWhenEndpointOmitsPolicy() async throws {
+    struct Always503: Endpoint {
+        typealias RequestBody = EmptyBody
+        typealias Response = EmptyBody
+        var id: EndpointID { "orders.retry.get" }
+        var method: HTTPMethod { .get }
+        var path: String { "/status/503" }
+    }
+    let transport = ScriptedTransport(responses: [
+        jsonResponse(status: 503, json: #"{"error":"unavailable"}"#),
+    ])
+    let client = NetRigClient(
+        configuration: NetRigConfiguration(
+            baseURL: URL(string: "https://example.com")!,
+            interceptors: [RetryInterceptor(policy: RetryPolicy(maxAttempts: 2, baseDelay: .milliseconds(1), jitter: 0), sleeper: { _ in })],
+            transport: transport
+        )
+    )
+    _ = try? await client.sendRaw(Always503())
+    #expect(transport.index.value == 2)
+}
+
+@Test func endpointRetryPolicyOverridesInterceptor() async throws {
+    struct Once: Endpoint {
+        typealias RequestBody = EmptyBody
+        typealias Response = EmptyBody
+        var id: EndpointID { "orders.retry.get" }
+        var method: HTTPMethod { .get }
+        var path: String { "/status/503" }
+        var retryPolicy: RetryPolicy? { RetryPolicy(maxAttempts: 1, baseDelay: .milliseconds(1), jitter: 0) }
+    }
+    let transport = ScriptedTransport(responses: [
+        jsonResponse(status: 503, json: #"{"error":"unavailable"}"#),
+    ])
+    let client = NetRigClient(
+        configuration: NetRigConfiguration(
+            baseURL: URL(string: "https://example.com")!,
+            interceptors: [RetryInterceptor(policy: RetryPolicy(maxAttempts: 5, baseDelay: .milliseconds(1), jitter: 0), sleeper: { _ in })],
+            transport: transport
+        )
+    )
+    _ = try? await client.sendRaw(Once())
+    #expect(transport.index.value == 1)
+}
+
+@Test func retryDoesNotReplayAuthFailure() async throws {
+    final class CountingProvider: AuthTokenProviding, @unchecked Sendable {
+        var refreshCount = 0
+        func accessToken() async -> String? { "expired" }
+        func refresh() async throws -> String? {
+            refreshCount += 1
+            return "new"
+        }
+    }
+    let provider = CountingProvider()
+    let transport = ScriptedTransport(responses: [
+        jsonResponse(status: 401, json: #"{"ok":false}"#),
+    ])
+    let client = NetRigClient(
+        configuration: NetRigConfiguration(
+            baseURL: URL(string: "https://example.com")!,
+            interceptors: [
+                RetryInterceptor(policy: RetryPolicy(maxAttempts: 3, baseDelay: .milliseconds(1), jitter: 0), sleeper: { _ in }),
+                AuthInterceptor(provider: provider),
+            ],
+            transport: transport
+        )
+    )
+    do {
+        _ = try await client.send(AuthProbe())
+        Issue.record("Expected stillUnauthorized")
+    } catch let error as NetRigError {
+        guard case .stillUnauthorized = error else {
+            Issue.record("Expected stillUnauthorized, got \(error)")
+            return
+        }
+    }
+    #expect(provider.refreshCount == 1)
+    #expect(transport.index.value == 2)
+}
+
+@Test func pinningMismatchMapsToPinningErrorNotCancel() {
+    let cancelled = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+    let mapped = URLSessionTransport.mapSessionError(cancelled, mismatchHost: "api.example.com")
+    #expect(mapped == .pinning("SPKI pin mismatch for api.example.com"))
+    #expect(NetRigError.from(cancelled) == .cancelled)
+}
+
+@Test func spkiHashMatchesRFC7469OpenSSL() throws {
+    let pem = """
+    -----BEGIN CERTIFICATE-----
+    MIIDDTCCAfWgAwIBAgIUSB3o3we7B1TCHrrZWzrZAz4qZ0kwDQYJKoZIhvcNAQEL
+    BQAwFjEUMBIGA1UEAwwLbmV0cmlnLnRlc3QwHhcNMjYwODI1MTEyNjE2WhcNMjYw
+    ODI2MTEyNjE2WjAWMRQwEgYDVQQDDAtuZXRyaWcudGVzdDCCASIwDQYJKoZIhvcN
+    AQEBBQADggEPADCCAQoCggEBAIzGQl6YvMTpYAUlok0kDT1oZPjZo4lIcGkkVqVn
+    Lx1WmT8IlJiTSThQ+948gSWQDZcDe7JiQQkvnNGxrnjhUoiuFvQuZIVY7fd9yPml
+    ylLkz2uGEIlP6inHvzz98Az3XUmZfv84WYC3pftkkdo7PrJo0vGam0UdonhzSGDI
+    C8E1g8BQrxtoV6F5Zc8kOVDrgrtgfS9oGAWcTiF2+VSRGLmIQvczQCBurZTuYiYC
+    o6cHSCm4VvoN/bboaEJN/YAl1SHL2wzNOHxVPr7STcjqFD5xH67ciqV4EA6VcK+j
+    rxUvtEbz7/oxx3PZIz9wuRodow9AP4W9vKg71W5/LpfjXrkCAwEAAaNTMFEwHQYD
+    VR0OBBYEFBkP3YkcoQqeHo9JskWGGgPK7xKbMB8GA1UdIwQYMBaAFBkP3YkcoQqe
+    Ho9JskWGGgPK7xKbMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEB
+    AGeHvom0iJfx1BqWsqh1maSVddrk3KodutTCmRlR97R3zfUZifxAs8TisWbW46EA
+    ZsPHHYr3H9r/zncqYgraKFXN+sEiOeYDLTaWWu4p086gHGTeezG46uVh9tIAGXpQ
+    +C8fXLFaI+FiZ8R2Ua+9aWvayfB1hT34/swKsKp6HYqdjKPoW+T5ty5f/jeKUcyO
+    0I8RmsAyhbZLL8sFajX7aaMasxDrlMtpFZogNjWeZNVGtCDtuPcRvY6xwgP0m6Ic
+    yE1ilwCk/jpeZNeZ6wqVivXxa5Ulj1l0ojqoWCmoleuuVAt8Ot/2j1P0dyPZIJQs
+    VhI62JB+aFcpQZ7dYq4Xwdc=
+    -----END CERTIFICATE-----
+    """
+    let pemLines = pem.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("-") }.joined()
+    let der = try #require(Data(base64Encoded: pemLines, options: [.ignoreUnknownCharacters]))
+    let certificate = try #require(SecCertificateCreateWithData(nil, der as CFData))
+    let pin = try #require(SPKIPin(certificate: certificate))
+    #expect(pin.sha256Base64 == "dAoNjVFAQX8Li3YH34kpVJCXwcWthKLp87assuUtPHA=")
+    let extracted = try #require(CertificateSPKI.extractSPKI(fromCertificateDER: der))
+    #expect(SPKIPin(spkiDER: extracted).sha256Base64 == pin.sha256Base64)
 }

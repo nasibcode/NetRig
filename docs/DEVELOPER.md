@@ -118,8 +118,8 @@ Built-ins:
 | Type | `InterceptorID` | Behavior |
 | --- | --- | --- |
 | `HeaderInterceptor` | `headers` | Merge extra headers |
-| `AuthInterceptor` | `auth` | Bearer (or custom) token; on 401 refresh once via `AuthRefreshGate`, then retry; refresh is coalesced. Nil refresh → `refreshReturnedNil`; provider throw → `refreshFailed`; second 401 → `stillUnauthorized`. |
-| `RetryInterceptor` | `retry` | Exponential backoff + jitter; `Retry-After`; default retries idempotent methods and selected status codes |
+| `AuthInterceptor` | `auth` | Bearer (or custom) token; on 401 refresh once via `AuthRefreshGate`, then retry; refresh is coalesced. `refresh()` must persist the token for later `accessToken()` calls. Nil refresh → `refreshReturnedNil`; provider throw → `refreshFailed`; second 401 → `stillUnauthorized`. |
+| `RetryInterceptor` | `retry` | Exponential backoff + jitter; `Retry-After`; default retries idempotent methods and selected status codes. Uses `Endpoint.retryPolicy` when set, otherwise the interceptor’s `policy`. Does not retry `.pinning` or auth-refresh errors. |
 | `ObserverInterceptor` | `observer` | Emits `NetworkEvent` (redacted headers) |
 
 Apply only to some calls with `EndpointMatcher` (ids, path prefixes, hosts, methods) and/or `excludeInterceptorIDs` on the endpoint.
@@ -132,9 +132,9 @@ Apply only to some calls with `EndpointMatcher` (ids, path prefixes, hosts, meth
 
 - `disabled` — system trust
 - `reportOnly` — mismatch still trusts (for staging)
-- `enforced` — mismatch cancels the challenge (`pinningFailed` event; pin material is not logged)
+- `enforced` — mismatch cancels the challenge and `send` throws `NetRigError.pinning` (`pinningFailed` event; pin material is not logged)
 
-Pins are SHA-256 of the public key (SPKI), per host, with optional subdomain matching and backup pins. Apple `NSPinnedDomains` in the app Info.plist can sit alongside this; the SDK does not replace ATS.
+Pins are RFC 7469 SHA-256 of **SubjectPublicKeyInfo** DER (the same `pin-sha256` OpenSSL/OkHttp use), per host, with optional subdomain matching and backup pins. Do not hash `SecKeyCopyExternalRepresentation` bytes. Apple `NSPinnedDomains` in the app Info.plist can sit alongside this; the SDK does not replace ATS.
 
 ## Observing requests
 

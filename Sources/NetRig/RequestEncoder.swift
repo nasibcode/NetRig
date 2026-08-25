@@ -106,7 +106,7 @@ public struct RequestEncoder: Sendable {
             endpointID: endpoint.id,
             method: endpoint.method,
             path: endpoint.path,
-            retryPolicy: endpoint.retryPolicy ?? .default,
+            retryPolicy: endpoint.retryPolicy,
             excludeInterceptorIDs: endpoint.excludeInterceptorIDs,
             interceptorWhitelist: endpoint.interceptorWhitelist
         )

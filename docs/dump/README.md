@@ -24,3 +24,4 @@ If you work outside Cursor, say: “Follow docs/dump and docs/DEVELOPER.md” or
 | 2026-08-25 | [sample-app-try-tabs](2026-08-25-sample-app-try-tabs.md) |
 | 2026-08-25 | [json-coding-options](2026-08-25-json-coding-options.md) |
 | 2026-08-25 | [honest-slice](2026-08-25-honest-slice.md) |
+| 2026-08-25 | [pinning-spki-retry](2026-08-25-pinning-spki-retry.md) |
