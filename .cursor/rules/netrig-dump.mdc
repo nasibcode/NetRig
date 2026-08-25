@@ -1,0 +1,10 @@
+---
+description: Load NetRig dump log so agents do not repeat rejected approaches.
+alwaysApply: true
+---
+
+Before changing architecture, the sample app, packaging, or mocks, read [docs/dump/README.md](docs/dump/README.md) (the index) and open any entry that matches the current task.
+
+That folder is the stack and experiment memory. Do not re-try an option marked rejected there unless the user asks to revisit it.
+
+After you abandon or replace an approach, add `docs/dump/YYYY-MM-DD-short-title.md` and a row in the dump index.
