@@ -1,0 +1,40 @@
+{
+  "endpoints": [
+    {
+      "id": "auth.refresh.get",
+      "method": "GET",
+      "path": "/status/401",
+      "fixture": "Fixtures/auth.refresh.get.json"
+    },
+    {
+      "id": "jsonplaceholder.user.get",
+      "method": "GET",
+      "path": "/users/1",
+      "fixture": "Fixtures/jsonplaceholder.user.get.json"
+    },
+    {
+      "id": "orders.retry.get",
+      "method": "GET",
+      "path": "/status/503",
+      "fixture": "Fixtures/orders.retry.get.json"
+    },
+    {
+      "id": "posts.create.post",
+      "method": "POST",
+      "path": "/posts",
+      "fixture": "Fixtures/posts.create.post.json"
+    },
+    {
+      "id": "slow.demo.get",
+      "method": "GET",
+      "path": "/delay/3",
+      "fixture": "Fixtures/slow.demo.get.json"
+    },
+    {
+      "id": "user.profile.get",
+      "method": "GET",
+      "path": "/users/1",
+      "fixture": "Fixtures/user.profile.get.json"
+    }
+  ]
+}

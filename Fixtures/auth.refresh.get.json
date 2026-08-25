@@ -1,0 +1,14 @@
+{
+  "endpointID": "auth.refresh.get",
+  "match": {
+    "method": "GET",
+    "path": "/status/401"
+  },
+  "status": 401,
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "$ref": "_shared/error.json"
+  }
+}

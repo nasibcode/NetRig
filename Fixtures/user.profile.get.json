@@ -1,0 +1,17 @@
+{
+  "endpointID": "user.profile.get",
+  "match": {
+    "method": "GET",
+    "path": "/users/1"
+  },
+  "status": 200,
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "$envelope": "_shared/envelope.json",
+    "data": {
+      "$ref": "_shared/user.json"
+    }
+  }
+}

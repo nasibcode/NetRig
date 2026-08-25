@@ -1,0 +1,14 @@
+---
+description: When adding a NetRig Endpoint, add catalog + fixture using existing shared JSON.
+globs: "**/*.swift"
+alwaysApply: false
+---
+
+When you add or change a type conforming to `Endpoint`:
+
+- Give it a stable `id` (`resource.action.method`), not only a path.
+- Add or update `Catalog/endpoints.json`.
+- Add `Fixtures/<id>.json` in repo `Fixtures/` only. Prefer `$ref` / `$envelope` into `Fixtures/_shared/`. Do not copy JSON into Tests or SampleApp.
+- Discover sample JSON from attachments, repo OpenAPI, then chat paste. Do not invent bodies.
+- Follow [docs/DEVELOPER.md](docs/DEVELOPER.md) and `.cursor/skills/netrig-mock/SKILL.md`.
+- Log rejected experiments in `docs/dump/` so they are not repeated.
