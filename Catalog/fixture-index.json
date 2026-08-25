@@ -1,0 +1,56 @@
+{
+  "commonEnvelopeKeys": [
+    "data",
+    "error",
+    "success"
+  ],
+  "fixtures": [
+    {
+      "endpointID": "auth.refresh.get",
+      "envelopeKeys": ["code", "message"],
+      "fingerprint": ["code", "message"],
+      "method": "GET",
+      "path": "/status/401"
+    },
+    {
+      "endpointID": "jsonplaceholder.user.get",
+      "envelopeKeys": ["email", "id", "name"],
+      "fingerprint": ["email", "id", "name"],
+      "method": "GET",
+      "path": "/users/1"
+    },
+    {
+      "endpointID": "orders.retry.get",
+      "envelopeKeys": ["error"],
+      "fingerprint": ["error"],
+      "method": "GET",
+      "path": "/status/503"
+    },
+    {
+      "endpointID": "posts.create.post",
+      "envelopeKeys": ["body", "id", "title", "userId"],
+      "fingerprint": ["body", "id", "title", "userId"],
+      "method": "POST",
+      "path": "/posts"
+    },
+    {
+      "endpointID": "slow.demo.get",
+      "envelopeKeys": ["ok"],
+      "fingerprint": ["ok"],
+      "method": "GET",
+      "path": "/delay/3"
+    },
+    {
+      "endpointID": "user.profile.get",
+      "envelopeKeys": ["data", "error", "success"],
+      "fingerprint": ["data", "error", "success"],
+      "method": "GET",
+      "path": "/users/1"
+    }
+  ],
+  "sharedFragments": [
+    "_shared/envelope.json",
+    "_shared/error.json",
+    "_shared/user.json"
+  ]
+}

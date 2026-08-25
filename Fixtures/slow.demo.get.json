@@ -1,0 +1,15 @@
+{
+  "endpointID": "slow.demo.get",
+  "match": {
+    "method": "GET",
+    "path": "/delay/3"
+  },
+  "status": 200,
+  "delay": 2500,
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "ok": true
+  }
+}

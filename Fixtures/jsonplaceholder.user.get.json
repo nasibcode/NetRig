@@ -1,0 +1,14 @@
+{
+  "endpointID": "jsonplaceholder.user.get",
+  "match": {
+    "method": "GET",
+    "path": "/users/1"
+  },
+  "status": 200,
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "$ref": "_shared/user.json"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "endpointID": "orders.retry.get",
+  "match": {
+    "method": "GET",
+    "path": "/status/503"
+  },
+  "status": 503,
+  "headers": {
+    "Content-Type": "application/json",
+    "Retry-After": "0"
+  },
+  "body": {
+    "error": "unavailable"
+  }
+}

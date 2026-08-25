@@ -1,0 +1,17 @@
+{
+  "endpointID": "posts.create.post",
+  "match": {
+    "method": "POST",
+    "path": "/posts"
+  },
+  "status": 201,
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "id": 101,
+    "title": "NetRig",
+    "body": "Created from mock",
+    "userId": 1
+  }
+}
